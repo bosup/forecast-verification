@@ -128,19 +128,6 @@ these scripts — consider a `.gitignore` for them (or a separate `output/`
 folder) unless you specifically want worked examples checked into the repo
 for people without a Python environment to look at directly.
 
-## Should you upload `onset_message_progression.csv`?
-
-That's a call only you can make, since it depends on things this repo
-doesn't know about: whether the repo will be public or private, whether the
-underlying woreda-level forecast/observation data has any
-distribution restrictions from wherever it originated, and whether you want
-the repo to be immediately runnable by anyone who clones it versus requiring
-them to supply their own data file. A few options if you want a middle
-ground: commit the real file only to a private repo; commit a small
-anonymized/synthetic sample CSV (with the same columns) so the scripts are
-runnable and testable without exposing real data; or omit the CSV entirely
-and just describe the schema in this README (as above) so collaborators
-know what to supply.
 
 ## Setup
 
