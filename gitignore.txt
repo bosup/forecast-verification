@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Editor / OS cruft
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Generated outputs -- all reproducible from the input CSV + these scripts.
+# Comment these out (or remove them) if you'd rather commit worked examples
+# so the repo shows results without anyone needing to run Python.
+progression_gap_matrix*.csv
+progression_gap_matrix*.xlsx
+progression_category_metrics*.csv
+progression_metrics*.csv
+metrics_by_category*.png
