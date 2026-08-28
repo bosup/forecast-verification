@@ -3,9 +3,18 @@ Containment rate / MR / FAR / CSI by forecast category, read directly from a
 metrics CSV produced by compute_metrics_progression.py (e.g.
 progression_metrics_after_may.csv) -- no hardcoded numbers.
 
-Categories are the five week windows used for the progression dataset
-(no "uncertain" -- that label is excluded upstream, before the CSV is built):
+Categories plotted are whichever of the five week windows are actually
+present as rows in the input CSV (no "uncertain" -- that label is always
+excluded from this chart, even if its row is present):
     week1, week1+week2, week2+week3, week3+week4, week4+later
+
+Since compute_metrics_progression.py's --categories/--siloed flags can now
+produce a metrics CSV with FEWER than all 5 week categories (e.g.
+--categories week1,week1+week2), this script no longer requires all 5 to be
+present -- it plots whichever subset is there and prints a note listing any
+that are missing, so a CSV generated with a category subset doesn't look
+like a silent error. Passing a CSV with none of the 5 week categories is
+still an error (nothing to plot).
 
 For each category, from the CSV's own columns:
     containment_rate = of the times this category was issued, how often did
@@ -39,10 +48,17 @@ INK, MUTED, GRID = "#0B0B0B", "#6B6B6B", "#E1E0D9"
 
 def load_metrics(path):
     df = pd.read_csv(path).set_index("category")
+    present = [c for c in CATEGORY_ORDER if c in df.index]
     missing = [c for c in CATEGORY_ORDER if c not in df.index]
+    if not present:
+        raise ValueError(
+            f"Input CSV has none of the 5 week categories ({', '.join(CATEGORY_ORDER)}) -- "
+            "nothing to plot. If this CSV was generated with --categories, check it included "
+            "at least one week category."
+        )
     if missing:
-        raise ValueError(f"Input CSV is missing expected categories: {missing}")
-    df = df.loc[CATEGORY_ORDER]
+        print(f"Note: input CSV is missing {', '.join(missing)} -- plotting only {', '.join(present)}.")
+    df = df.loc[present]
     return df
 
 

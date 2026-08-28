@@ -15,7 +15,7 @@ The numeric cell value is still the signed gap in days (0 = hit, negative =
 forecast too early, positive = forecast too late) -- only the fill/font
 color coding has changed, from outcome-based to category-based.
 
-Covers all seven issue dates (1-Jun through 14-Jul), and once a district
+Covers all ten issue dates (12-May through 14-Jul), and once a district
 scores a hit at some issue date, every later issue date for that district is
 left blank (uncolored) rather than scored -- see
 compute_gap_matrix.compute_row_values for the "stop after hit" rule.
@@ -24,6 +24,22 @@ Palette is a single-hue blue ordinal ramp (5 steps), validated with the
 dataviz skill's ordinal-ramp check (lightness monotone, adjacent step gaps
 >= 0.06 L, light end clears 2:1 contrast against a white surface, single
 hue): steps 250/350/450/550/650 from the skill's sequential-blue ramp.
+
+Pass --categories to highlight only a subset of the 5 week categories,
+comma-separated (e.g. --categories week1,week1+week2). Default is all 5
+(unchanged behavior). A cell whose own committed category ISN'T selected is
+blanked out exactly like an unevaluated cell -- no value, no fill -- and the
+legend below only lists the categories actually selected. Since Excel's
+AVERAGE() skips blank cells automatically, the "average" column then
+reflects only the selected categories' gaps with no further changes needed.
+Note this does NOT change the stop-after-hit point -- that's still computed
+from the district's FULL message history (any category), so the matrix
+stays visually consistent with the unfiltered one; only DISPLAY is
+restricted to the selected categories.
+
+Pass --no_stop_after_hit (DIAGNOSTIC, off by default) to disable the
+stop-after-hit rule: every issue-date column is evaluated and colored
+independently, even ones after a district's real first hit.
 
 Usage: same flags as compute_gap_matrix.py.
     python3 build_gap_matrix_by_category_xlsx.py --chirps_after_may
@@ -67,7 +83,9 @@ def category_label(row, issue_col, val):
     return row[issue_col]
 
 
-def build_workbook(df, output_path):
+def build_workbook(df, output_path, stop_after_hit=True, categories=None):
+    if categories is None:
+        categories = CATEGORY_ORDER
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "gap_matrix_by_category"
@@ -86,12 +104,16 @@ def build_workbook(df, output_path):
         ws.cell(row=i, column=1, value=row["woreda_pcode"]).font = Font(name=FONT)
         ws.cell(row=i, column=2, value=row["woreda_name"]).font = Font(name=FONT)
 
-        row_vals = compute_row_values(row)
+        row_vals = compute_row_values(row, stop_after_hit=stop_after_hit)
         for j, col in enumerate(ISSUE_COLUMNS, start=3):
             val = row_vals[col]
             cat = category_label(row, col, val)
+            if cat is not None and cat not in categories:
+                # this row's own committed category wasn't selected -- treat
+                # exactly like an unevaluated cell: no value, no fill
+                cat = None
             cell = ws.cell(row=i, column=j)
-            if val == val:  # not NaN
+            if cat is not None and val == val:  # not NaN
                 cell.value = int(val)
             if cat is not None:
                 hexfill, hexfont = CATEGORY_COLOR[cat]
@@ -121,7 +143,8 @@ def build_workbook(df, output_path):
     legend_row = last_row + 2
     ws.merge_cells(start_row=legend_row, start_column=1, end_row=legend_row, end_column=5)
     ws.cell(row=legend_row, column=1, value="Legend (fill = forecast category issued):").font = Font(name=FONT, bold=True)
-    for k, cat in enumerate(CATEGORY_ORDER):
+    legend_categories = [c for c in CATEGORY_ORDER if c in categories]
+    for k, cat in enumerate(legend_categories):
         r = legend_row + 1 + k
         dmin, dmax = WEEK_WINDOWS[cat]
         span = f"day {dmin}+" if dmax is None else f"day {dmin}-{dmax}"
@@ -132,7 +155,7 @@ def build_workbook(df, output_path):
             cell.fill = PatternFill("solid", fgColor=hexfill)
             cell.font = Font(name=FONT, color=hexfont)
         ws.cell(row=r, column=1, value=f"{cat}   ({span} from issue date)")
-    note_row = legend_row + 1 + len(CATEGORY_ORDER) + 1
+    note_row = legend_row + 1 + len(legend_categories) + 1
     ws.merge_cells(start_row=note_row, start_column=1, end_row=note_row, end_column=5)
     ws.cell(row=note_row, column=1,
             value="Cell values unchanged: 0 = hit, negative = forecast too early, positive = forecast too late.").font = \
@@ -145,6 +168,30 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--chirps_after_may", action="store_true")
     parser.add_argument("--enacts_after_may", action="store_true")
+    parser.add_argument("--chirps_after_may15", action="store_true",
+                         help="Restrict to rows where chirps_observed is after May 15 (May 16 onward).")
+    parser.add_argument(
+        "--max_p25_p75_diff", type=float, default=None, metavar="N",
+        help=(
+            "Restrict to rows where the p25_p75_chirps_minus_enacts range "
+            "(format '-35 .. -1') has absolute width <= N. Blank/unparseable "
+            "cells are excluded. Off by default."
+        ),
+    )
+    parser.add_argument("--no_stop_after_hit", action="store_true",
+                         help="DIAGNOSTIC: evaluate every issue-date column independently, ignoring the stop-after-hit rule.")
+    parser.add_argument(
+        "--categories", default=",".join(CATEGORY_ORDER),
+        help=(
+            "Comma-separated subset of " + ", ".join(CATEGORY_ORDER) + " to "
+            "highlight. Default (all 5): unchanged behavior. A cell whose own "
+            "committed category isn't selected is blanked out (no value, no "
+            "fill) like an unevaluated cell, and the legend only lists the "
+            "selected categories. The stop-after-hit point itself is "
+            "unaffected -- still computed from the district's full message "
+            "history."
+        ),
+    )
     parser.add_argument("--input", default=INPUT_CSV)
     parser.add_argument("--output", default="progression_gap_matrix_by_category.xlsx")
     return parser.parse_args()
@@ -152,8 +199,19 @@ def parse_args():
 
 def main():
     args = parse_args()
-    df = load_data(args.input, args.chirps_after_may, args.enacts_after_may)
-    build_workbook(df, args.output)
+    requested = [c.strip() for c in args.categories.split(",") if c.strip()]
+    unknown = [c for c in requested if c not in CATEGORY_ORDER]
+    if unknown:
+        raise SystemExit(
+            f"Unknown categor{'y' if len(unknown) == 1 else 'ies'} in --categories: "
+            f"{', '.join(unknown)}. Valid options: {', '.join(CATEGORY_ORDER)}"
+        )
+    if not requested:
+        raise SystemExit("--categories must include at least one category.")
+
+    df = load_data(args.input, args.chirps_after_may, args.enacts_after_may, args.chirps_after_may15,
+                    max_p25_p75_diff=args.max_p25_p75_diff)
+    build_workbook(df, args.output, stop_after_hit=not args.no_stop_after_hit, categories=requested)
     print(f"Saved: {args.output} ({len(df)} districts)")
 
 
